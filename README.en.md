@@ -16,6 +16,16 @@ Example request:
 
 The assistant asks only for missing information, creates a private workspace and tests the workflow. Later changes such as adding a topic or adjusting the schedule preserve paper and delivery history.
 
+## Favorites, sorting and journal metrics
+
+- Persistent stars, a favorites filter and explicit favorite requests by stored key or DOI.
+- Local keyword extraction from starred titles/abstracts, with provenance, ignore/restore controls and a bounded bonus to eligible candidates. It does not rewrite queries or imply full-text reading.
+- Ascending/descending delivery time, publication date, citation count, journal name and JIF; missing values remain last. Sort/source choices persist in the browser.
+- Journal filtering and separate OpenAlex, Scopus or Crossref citation views; source counts are never added together.
+- Gold badges above the configured JIF threshold, with metric year and source links. The compatibility default is 10; all user-fillable template values remain `xxx`. Unverified metrics stay unknown and preprints have no journal JIF.
+
+Run `python -I -B scripts/digest.py --workspace "xxx" library` after configuration. When interactive mode is enabled, it returns a local URL with actual persistent star actions. The static fallback explicitly copies requests. No browser window is opened automatically. See [favorites](references/favorites.md) and [bibliometrics](references/bibliometrics.md).
+
 ## Install
 
 Ask Codex's skill installer to install the repository root as `literature-digest-skill`:
@@ -72,7 +82,9 @@ When protected keys require normal-user execution, authorize only the fixed coll
 
 The workflow distinguishes title-only metadata, abstracts and actually read full text. Preprints remain labeled; issue/index dates are not presented as verified first-online dates. Failed/capped queries retain coverage state. A source failure is not proof of no new papers. Lexical ranking is not scientific-quality assessment.
 
-Reports, raw metadata, SQLite state, delivery receipts and reading materials stay in the private workspace. Full-text reading is opt-in; attaching a document does not mark it read. The static library UI and reading-card labels currently use Chinese; digest reports and assistant-written analysis support English.
+Reports, metadata, SQLite state, favorites, learned terms, metric registries, delivery receipts and reading materials stay in the private workspace. Full-text reading is opt-in; attaching a document does not mark it read. The library UI and reading-card labels currently use Chinese; digest reports and assistant-written analysis support English. Keyword extraction primarily supports English metadata plus configured seed terms.
+
+To upgrade, keep the existing private workspace and update Skill code. Existing records remain intact; new settings are optional for older profiles. Restart an active library service to load updated Python code.
 
 ## Development
 

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "journals": [
+    {
+      "journal": "xxx",
+      "aliases": ["xxx"],
+      "issns": ["xxx"],
+      "metric": "xxx",
+      "value": "xxx",
+      "year": "xxx",
+      "verified_at": "xxx",
+      "source_url": "xxx",
+      "source_label": "xxx"
+    }
+  ]
+}

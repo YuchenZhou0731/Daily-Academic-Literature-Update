@@ -84,6 +84,12 @@
             "xxx"
           ]
         }
+      ],
+      "context_any": [
+        "xxx"
+      ],
+      "require_title_any": [
+        "xxx"
       ]
     }
   ],
@@ -92,5 +98,19 @@
   ],
   "selection_guidance": [
     "xxx"
-  ]
+  ],
+  "learning": {
+    "enabled": "xxx",
+    "max_keywords": "xxx",
+    "max_score_boost": "xxx",
+    "background_limit": "xxx",
+    "seed_terms": [
+      "xxx"
+    ]
+  },
+  "library": {
+    "interactive": "xxx",
+    "port": "xxx",
+    "high_impact_threshold": "xxx"
+  }
 }

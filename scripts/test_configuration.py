@@ -33,7 +33,9 @@ FILLED = {
     "digest": {"max_papers": 2, "include_preprints": False, "include_title_only": True,
                "publication_types": ["journal-article", "review"]},
     "journals": {"mode": "any", "names": [], "exclude": []}, "journal_watch": [],
-    "topics": [TOPIC], "excluded_terms": [], "selection_guidance": []
+    "topics": [TOPIC], "excluded_terms": [], "selection_guidance": [],
+    "learning": {"enabled": True, "max_keywords": 16, "max_score_boost": 6, "background_limit": 100, "seed_terms": []},
+    "library": {"interactive": False, "port": 0, "high_impact_threshold": 10}
 }
 
 
@@ -129,7 +131,9 @@ class ConfigurationTests(unittest.TestCase):
         for change in ({"digest": 5}, {"digest": {"max_papers": 0}}, {"digest": {"max_papers": True}},
                        {"schedule": {"frequency": "daily", "time": "25:00"}},
                        {"timezone": "Not/A_Timezone"}, {"journals": {"mode": "only", "names": []}},
-                       {"previously_delivered_dois": []}):
+                       {"previously_delivered_dois": []}, {"library": {"port": True}},
+                       {"library": {"high_impact_threshold": float("nan")}},
+                       {"learning": {"max_score_boost": True}}, {"learning": {"max_keywords": 0}}):
             with self.assertRaises(ValueError):
                 workspace.configure(self.root, change)
             self.assertEqual((self.root / "profile.json").read_bytes(), before)
@@ -173,6 +177,40 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIsNotNone(digest.assess(preprint, profile))
         workspace.configure(self.root, {"digest": {"include_preprints": False}})
         self.assertIsNone(digest.assess(preprint, digest.profile_for(self.root)))
+
+    def test_context_and_title_constraints_do_not_change_explicit_journal_rules(self):
+        profile = self.ready(journals={"mode": "only", "names": ["Example Research"]})
+        profile["topics"][0]["require_title_any"] = ["titlemarker"]
+        profile["topics"][0]["context_any"] = ["contextmarker"]
+        item = self.paper()
+        item["title"] = "Alpha beta titlemarker"
+        item["abstract"] = "Alpha beta contextmarker"
+        self.assertIsNotNone(digest.assess(item, profile))
+        self.assertIsNone(digest.assess({**item, "journal": "Different Journal"}, profile))
+        self.assertIsNone(digest.assess({**item, "title": "Alpha beta", "abstract": "titlemarker contextmarker"}, profile))
+        self.assertIsNone(digest.assess({**item, "abstract": "Alpha beta"}, profile))
+
+    def test_old_profiles_remain_usable_and_new_settings_preserve_state(self):
+        profile = self.ready()
+        profile.pop("learning")
+        profile.pop("library")
+        digest.write_json(self.root / "profile.json", profile)
+        store = digest.Store(self.root)
+        with store.db:
+            key = store.upsert(self.paper())
+        import favorites
+        favorites.set_favorite(store, profile, key, True)
+        store.close()
+        workspace.configure(self.root, {"learning": {"enabled": False}, "library": {"high_impact_threshold": 12.5}})
+        current = digest.profile_for(self.root)
+        store = digest.Store(self.root)
+        try:
+            data = digest.library_data(store, current)
+            self.assertTrue(data["papers"][0]["starred"])
+            self.assertEqual(data["metrics"]["high_impact_threshold"], 12.5)
+            self.assertEqual(data["learning"]["terms"], [])
+        finally:
+            store.close()
 
     def test_public_sources_can_be_configured_without_keys(self):
         self.ready()

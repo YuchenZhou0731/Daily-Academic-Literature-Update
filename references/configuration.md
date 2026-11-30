@@ -25,6 +25,11 @@ Replace every `xxx` before confirmation. Use native JSON numbers and booleans wh
 | `collection.page_size` / `scopus_page_size` | User-filled independent page sizes, bounded by the account's verified access |
 | `collection.max_pages` / `max_runtime_seconds` | Per-query page and collection runtime budgets |
 | `collection.contact_email` | Optional contact for metadata requests; keep it in the private workspace |
+| `learning.enabled` | Enable local preference learning from explicit favorites |
+| `learning.max_keywords` / `max_score_boost` | 1–40 displayed terms; bounded candidate bonus from 0 to 12 |
+| `learning.background_limit` / `seed_terms` | 1–5000 background records; optional user terms, empty array when unused |
+| `library.interactive` / `port` | Enable the loopback service; port 0 chooses a free port |
+| `library.high_impact_threshold` | Nonnegative JIF threshold; a badge requires a strictly greater verified value |
 
 ## Topic example
 
@@ -36,11 +41,15 @@ Replace every `xxx` before confirmation. Use native JSON numbers and booleans wh
   "require_all": [["xxx"]],
   "boost_terms": ["xxx"],
   "exclude_title_terms": ["xxx"],
+  "context_any": ["xxx"],
+  "require_title_any": ["xxx"],
   "subtopic_rules": [{"label": "xxx", "terms": ["xxx"]}]
 }
 ```
 
 Each `require_all` group must match at least one alternative in the actual title or abstract. Groups combine with AND. Boost terms only affect candidate ordering. Missing terms can cause false negatives; broad terms can cause false positives, so the assistant reviews the returned pool.
+
+Optional `context_any` requires one contextual term in the title/abstract; `require_title_any` requires one term in the title itself. Clear these arrays when no additional constraint is wanted.
 
 ## Preference patch example
 
@@ -57,7 +66,7 @@ Each `require_all` group must match at least one alternative in the actual title
 
 Fill journal names using verified names. `prefer` changes ranking; `only` excludes nonmatching journal records. A permitted preprint is evaluated separately from a journal whitelist. Explicit journal exclusions still apply. The helper synchronizes the `preprint` publication type when changing `include_preprints` without an explicit type list. Enabling preprints does not enable an additional source by itself.
 
-The skill does not supply or verify JCR/CAS ranks, impact factors or institutional journal lists. If those matter, use a user-provided, dated list of journal names or ISSNs. Different providers classify document types differently; an unknown type is not silently called a journal article.
+No journal metrics or domain lists are bundled. The assistant can verify JIF values against accessible primary sources and store a private `journal-metrics.json`; see [bibliometrics.md](bibliometrics.md). JCR/CAS ranks and institutional lists need separate dated evidence. Different providers classify document types differently; an unknown type is not silently called a journal article.
 
 `preferences_confirmed`, `previously_delivered_dois` and stored deliveries serve different purposes. The first records onboarding completion; the latter two prevent duplicate notifications. Configuration edits must not clear delivery history. Keys live in protected storage; `credentials` contains references only.
 

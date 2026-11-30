@@ -2,6 +2,7 @@
 
 
 def english_report(report):
+    from bibliometrics import report_metric_lines
     from digest import safe_url
     coverage = report["coverage"]
     gaps = sum(row.get("status") != "complete" or not row.get("caught_up", True) for row in coverage.get("queries", []))
@@ -14,6 +15,8 @@ def english_report(report):
     lines = [f"# Literature digest · {report['date']}", "", f"Selected {len(report['papers'])}; {report['pending_after']} relevant candidates remain for review.", "", coverage_text, ""]
     if report.get("selection_note"):
         lines += ["Selection note: " + report["selection_note"], ""]
+    if report.get("interactive_library"):
+        lines += ["[Open this digest and favorite papers](" + report["interactive_library"] + "?digest=" + report["id"] + ")", ""]
     if not report["papers"]:
         lines += ["No papers were selected for this digest.", ""]
     for index, paper in enumerate(report["papers"], 1):
@@ -30,6 +33,9 @@ def english_report(report):
                   "- Authors: " + ("; ".join(paper.get("authors", [])) or "Not provided") + (" (first author only)" if paper.get("authors_scope") == "first-author" else ""),
                   "- DOI: " + (paper.get("doi") or "Not provided"),
                   "- Link: " + (safe_url(paper.get("url")) or "Not provided"), "- Evidence: " + evidence, ""]
+        metric_lines = report_metric_lines(paper, "en", report.get("high_impact_threshold", 10))
+        if metric_lines:
+            lines += metric_lines + [""]
         for field, label in (("relevance", "Research relevance"), ("goal", "Objective"), ("method", "Method"), ("result", "Abstract-reported findings"), ("limitation", "Evidence boundary")):
             if analysis.get(field):
                 lines += [f"**{label}:** {analysis[field]}", ""]

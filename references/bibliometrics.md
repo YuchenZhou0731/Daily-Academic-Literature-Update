@@ -1,0 +1,17 @@
+# Library ordering and journal metrics
+
+The library supports ascending/descending delivery time, publication date, citation count, journal name and JIF, plus journal filtering. Sort and citation-source choices persist in the browser. Missing values remain last in either direction. Filters and sorting do not change recommendation order, paper identity or favorites.
+
+Delivery time is the latest `deliveries.updated` value whose status is `sent`, joined through `digest_items`. A report date, first discovery, or pending delivery is not a successful push time. Publication sorting retains year/month/day precision and the original date source.
+
+`citations` stores independent source snapshots with `count`, `source` and `as_of`. Ingestion reads OpenAlex `cited_by_count`, Scopus `citedby-count` and Crossref `is-referenced-by-count`. Missing counts stay unknown; zero is valid. The UI defaults to OpenAlex, then Scopus, then Crossref, and offers a single-source selector for consistent comparisons. Counts are never summed. Newer snapshots can reduce a count. Archived analyses remain immutable; the live library overlays current citation metadata only.
+
+`journal-metrics.json` in the private workspace contains `schema_version: 1` and a `journals` array. Each record requires `journal`, `aliases`, `issns`, `metric: "JIF"`, numeric `value`, metric `year`, `verified_at` (ISO date), `source_url` and `source_label`. The year is the metric year, not the report's release year. Store only a verified two-year Journal Impact Factor from a publisher, Clarivate or an identifiable primary publication explicitly reporting that metric and year. CiteScore, five-year JIF and an article's citation count are different metrics.
+
+Match by ISSN, or by an exact normalized journal name/explicit alias when ISSNs are unavailable. Conflicting ISSNs block name fallback. Use the latest verified metric year; conflicting values for that year remain unknown. Only journal articles/reviews with JIF strictly greater than `library.high_impact_threshold` get the gold badge. The compatibility default is 10; the user template uses `xxx`. Preprints have no journal JIF. Clicking a metric opens its source; unverified metrics are labeled and never treated as zero.
+
+Start with [journal-metrics.template.json](../examples/journal-metrics.template.json) in the private workspace, replace all placeholders, and set `metric` to `JIF`. Clear unused aliases/ISSNs instead of retaining placeholders. The public package ships no actual journal list, metric values or personal library records.
+
+When a selected journal is missing or only an older metric year is verified, check an accessible primary source and update the workspace registry when possible. If evidence or access is unavailable, keep the metric unknown or retain its explicitly labeled older year and continue the digest. No paid subscription, login, invented JIF or full-journal crawling is required. `bibliometrics.validate_registry` checks registry structure before installation; `library_data` reports invalid registry data without breaking favorites. After an authorized update, run `digest.py --workspace "xxx" library` to rebuild the static snapshot; the live service reads the registry on each page load.
+
+New reports include verified JIF and citation snapshots. Historical report files and delivery records are not rewritten to add present-day metrics. Metadata updates do not alter the user's research themes or selection rules.

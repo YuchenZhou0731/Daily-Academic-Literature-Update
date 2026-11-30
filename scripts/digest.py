@@ -148,6 +148,10 @@ def assess(paper, profile, today=None, eligible_only=True):
     matches = []
     scores = []
     for topic in profile["topics"]:
+        if topic.get("require_title_any") and not any(contains(paper.get("title", ""), term) for term in topic["require_title_any"]):
+            continue
+        if topic.get("context_any") and not any(contains(content, term) for term in topic["context_any"]):
+            continue
         if any(contains(paper.get("title", ""), term) for term in topic.get("exclude_title_terms", [])):
             continue
         if all(any(contains(content, term) for term in group) for group in topic["require_all"]):
@@ -182,6 +186,9 @@ class Store:
           CREATE TABLE IF NOT EXISTS reading_queue (paper_key TEXT PRIMARY KEY REFERENCES papers(key), status TEXT NOT NULL, payload TEXT NOT NULL, updated TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS reading_cards (id TEXT PRIMARY KEY, paper_key TEXT NOT NULL REFERENCES papers(key), created TEXT NOT NULL, payload TEXT NOT NULL, path TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS paper_tags (paper_key TEXT PRIMARY KEY REFERENCES papers(key), payload TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS paper_favorites (paper_key TEXT PRIMARY KEY REFERENCES papers(key), starred INTEGER NOT NULL CHECK(starred IN (0,1)), updated TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS learning_exclusions (term TEXT PRIMARY KEY, updated TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS preference_cache (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
         """)
 
     def close(self):
@@ -200,6 +207,7 @@ class Store:
         return row[0]
 
     def upsert(self, paper):
+        from bibliometrics import merge_citations, issns
         paper = dict(paper)
         paper["doi"] = doi(paper.get("doi"))
         identities = ["doi:" + paper["doi"]] if paper["doi"] else []
@@ -232,7 +240,7 @@ class Store:
                     continue
                 if field in {"publication_source", "date_precision"} and not paper.get("published"):
                     continue
-                if value and field not in {"abstract", "abstract_source", "sources", "identifiers", "raw_files", "preprint"}:
+                if value and field not in {"abstract", "abstract_source", "sources", "identifiers", "raw_files", "preprint", "citations", "issns"}:
                     merged[field] = value
             if len(paper.get("abstract", "")) > len(old.get("abstract", "")):
                 merged["abstract"] = paper["abstract"]
@@ -242,6 +250,9 @@ class Store:
             for field in ("sources", "identifiers", "raw_files"):
                 merged[field] = sorted(set(old.get(field, []) + paper.get(field, [])))
             merged["preprint"] = False if merged.get("publication_type") in published_types else bool(old.get("preprint") or paper.get("preprint"))
+            merged["citations"] = merge_citations(old.get("citations"), paper.get("citations"))
+            if not keep_published_metadata:
+                merged["issns"] = issns(paper.get("issns") or old.get("issns"))
             paper = merged
         paper["key"] = key
         stamp = now()
@@ -270,6 +281,8 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO checkpoints VALUES (?,?,?,?,?,?,?)", (key, source, query, watermark, pending, status, error))
 
     def candidates(self, profile, include_archived=False):
+        from favorites import learned_model, preference_boost
+        model = learned_model(self, profile)
         query = "SELECT * FROM papers"
         if not include_archived:
             query += " WHERE key NOT IN (SELECT paper_key FROM digest_items)"
@@ -278,6 +291,9 @@ class Store:
             paper = json.loads(row["payload"])
             assessment = assess(paper, profile)
             if assessment:
+                boost, terms = preference_boost(paper, model, profile)
+                assessment.update({"base_score": assessment["score"], "score": assessment["score"] + boost,
+                                   "preference_boost": boost, "preference_keywords": terms})
                 results.append({**paper, **assessment, "first_seen": row["first_seen"]})
         return sorted(results, key=lambda paper: (-paper["score"], paper["first_seen"], paper["key"]))
 
@@ -393,6 +409,7 @@ def base_paper(source, title, abstract="", **fields):
 
 
 def crossref_paper(item):
+    from bibliometrics import citation_snapshot, issns
     published = ""
     date_source = "unknown"
     for field in ("published-online", "published", "published-print", "issued"):
@@ -410,10 +427,12 @@ def crossref_paper(item):
                       created_at=(item.get("created") or {}).get("date-time", ""), journal=text(item.get("container-title", [])),
                       authors=[text(" ".join([author.get("given", ""), author.get("family", "")])) for author in item.get("author", [])],
                       url="https://doi.org/" + identifier if identifier else safe_url(item.get("URL")),
-                      preprint=item.get("type") == "posted-content")
+                      preprint=item.get("type") == "posted-content",
+                      issns=issns(item.get("ISSN")), citations=citation_snapshot("Crossref", item.get("is-referenced-by-count")))
 
 
 def openalex_paper(item):
+    from bibliometrics import citation_snapshot, issns
     index = item.get("abstract_inverted_index") or {}
     words = sorted((position, word) for word, positions in index.items() for position in positions)
     location = item.get("primary_location") or {}
@@ -425,10 +444,12 @@ def openalex_paper(item):
                       authors=[text((author.get("author") or {}).get("display_name")) for author in item.get("authorships", [])],
                       identifiers=["openalex:" + item["id"].rsplit("/", 1)[-1]] if item.get("id") else [],
                       url="https://doi.org/" + identifier if identifier else safe_url(location.get("landing_page_url")),
-                      preprint=item.get("type") == "preprint")
+                      preprint=item.get("type") == "preprint", issns=issns((location.get("source") or {}).get("issn")),
+                      citations=citation_snapshot("OpenAlex", item.get("cited_by_count")))
 
 
 def scopus_paper(item):
+    from bibliometrics import citation_snapshot, issns
     raw_date = str(item.get("prism:coverDate") or "")
     try:
         published = publication([int(part) for part in raw_date.split("-")])
@@ -459,6 +480,8 @@ def scopus_paper(item):
                       date_precision={4: "year", 7: "month", 10: "day"}.get(len(published), "unknown"),
                       journal=text(item.get("prism:publicationName")), authors=[text(item["dc:creator"])] if item.get("dc:creator") else [],
                       authors_scope="first-author", identifiers=["scopus:" + item["eid"]] if item.get("eid") else [],
+                      issns=issns([item.get("prism:issn", ""), item.get("prism:eIssn", "")]),
+                      citations=citation_snapshot("Scopus", item.get("citedby-count")),
                       url="https://doi.org/" + identifier if identifier else next((safe_url(link.get("@href")) for link in item.get("link", []) if link.get("@ref") == "scopus"), ""))
 
 
@@ -486,7 +509,7 @@ def pages(source, query, start, end, settings, client, resume=None, progress=Non
         if source == "crossref":
             mode = settings.get("crossref_date_mode", "created-date")
             params = {"filter": f"from-{mode}:{start},until-{mode}:{end}", "rows": size, "cursor": cursor,
-                      "select": "DOI,title,abstract,author,published-online,published,published-print,issued,created,container-title,type,URL"}
+                      "select": "DOI,title,abstract,author,published-online,published,published-print,issued,created,container-title,type,URL,ISSN,is-referenced-by-count"}
             endpoint = "https://api.crossref.org/works"
             if query.startswith("journal:"):
                 endpoint = "https://api.crossref.org/journals/" + query.split(":", 1)[1] + "/works"
@@ -685,6 +708,8 @@ def prepare(workspace, profile, include_archived=False, selected_keys=None, sele
                   "language": profile.get("language", "zh-CN"), "selection_guidance": profile.get("selection_guidance", []),
                   "pending_count": len(candidates), "limit": profile["digest"]["max_papers"], "coverage": coverage,
                   "selection_note": selection_note, "review_pool": candidates[:max(12, profile["digest"]["max_papers"] * 4)], "papers": selected}
+        from favorites import learned_model
+        packet["preferences"] = learned_model(store, profile)
         path = Path(workspace) / "packets" / (fingerprint(packet)[:20] + ".json")
         write_json(path, packet)
         print(str(path.resolve()))
@@ -726,10 +751,13 @@ def coverage_note(coverage):
 
 
 def markdown_report(report):
+    from bibliometrics import report_metric_lines
     if report.get("language") == "en":
         from reporting import english_report
         return english_report(report)
     lines = [f"# 个人文献日报 · {report['date']}", "", f"精选 {len(report['papers'])} 篇；{report['pending_after']} 篇相关候选仍待筛选。", "", coverage_note(report["coverage"]), ""]
+    if report.get("interactive_library"):
+        lines += ["[打开本期文献，加星收藏](" + report["interactive_library"] + "?digest=" + report["id"] + ")", ""]
     if not report["papers"]:
         lines += ["本次没有入选推送的文献。", ""]
     if report.get("selection_note"):
@@ -745,6 +773,9 @@ def markdown_report(report):
                   f"- 日期依据：{paper.get('publication_source') or ', '.join(paper['sources'])}；{'仅提供年份，近期发表尚不能确认' if paper.get('date_precision') == 'year' else '仅提供月份，具体日未提供' if paper.get('date_precision') == 'month' else '数据库所记日期，未另行确认首次在线发表时间'}",
                   f"- 原文入口：{safe_url(paper.get('url')) or '未提供'}",
                   f"- 证据：{'已读取数据库摘要；未读取全文' if paper.get('abstract') else '仅标题与元数据；未读取摘要和全文'}", ""]
+        metric_lines = report_metric_lines(paper, threshold=report.get("high_impact_threshold", 10))
+        if metric_lines:
+            lines += metric_lines + [""]
         if analysis:
             for field, label in (("relevance", "与研究的关联"), ("goal", "研究目标"), ("method", "方法"), ("result", "摘要报告的结果"), ("limitation", "摘要层面的边界")):
                 if analysis.get(field):
@@ -756,28 +787,44 @@ def markdown_report(report):
     return "\n".join(lines)
 
 
-def render_library(store, profile):
+def library_data(store, profile):
     from reading import decorate_library
+    from favorites import decorate_library as favorite_decoration, learned_model
+    from bibliometrics import decorate_library as metric_decoration
     archived = {}
     for row in store.db.execute("SELECT payload FROM digests ORDER BY created"):
         report = json.loads(row[0])
         for paper in report["papers"]:
             archived[paper["key"]] = {**paper, "analysis": paper.get("analysis", {}), "digest_date": report["date"]}
     pending = [{**paper, "analysis": {}, "digest_date": ""} for paper in store.candidates(profile)]
-    items = decorate_library(store, profile, list(archived.values()) + pending)
+    items = decorate_library(store, profile, favorite_decoration(store, profile, list(archived.values()) + pending))
     items.sort(key=lambda paper: (paper.get("digest_date", ""), paper.get("published", "")), reverse=True)
+    metrics = metric_decoration(store, items, profile)
     topics = {topic["id"]: {"id": topic["id"], "label": topic["label"]} for topic in profile["topics"]}
     for paper in items:
         for topic in paper["topics"]:
             topics.setdefault(topic["id"], {"id": topic["id"], "label": topic["label"]})
         if paper["taxonomy"]["primary_topic"] not in topics:
             topics[paper["taxonomy"]["primary_topic"]] = {"id": paper["taxonomy"]["primary_topic"], "label": "待分类"}
-    data = {"updated": now(), "workspace": str(store.root), "topics": list(topics.values()), "schedule": profile.get("schedule", {}), "timezone": profile.get("timezone", "UTC"), "language": profile.get("language", "zh-CN"), "max_papers": profile["digest"]["max_papers"], "papers": items}
-    directory = store.root / "library"
-    write_json(directory / "library.json", data)
+    from library_server import stored_url
+    return {"updated": now(), "workspace": str(store.root), "topics": list(topics.values()),
+            "configured_topics": [{"id": item["id"], "label": item["label"]} for item in profile["topics"]],
+            "schedule": profile.get("schedule", {}), "timezone": profile.get("timezone", "UTC"), "language": profile.get("language", "zh-CN"), "max_papers": profile["digest"]["max_papers"],
+            "learning": learned_model(store, profile), "metrics": metrics,
+            "interactive_url": stored_url(store.root), "papers": items}
+
+
+def library_html(data, token=""):
     template = (Path(__file__).resolve().parent.parent / "assets" / "library.html").read_text(encoding="utf-8")
     encoded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
-    (directory / "index.html").write_text(template.replace("__LIBRARY_DATA__", encoded), encoding="utf-8")
+    return template.replace("__LIBRARY_DATA__", encoded).replace("__LIBRARY_TOKEN__", json.dumps(token))
+
+
+def render_library(store, profile):
+    data = library_data(store, profile)
+    directory = store.root / "library"
+    write_json(directory / "library.json", data)
+    (directory / "index.html").write_text(library_html(data), encoding="utf-8")
     return directory / "index.html"
 
 
@@ -807,12 +854,23 @@ def archive(workspace, profile, packet_path, analysis_path=None):
                   "selection_note": packet.get("selection_note", ""),
                   "pending_after": max(0, packet["pending_count"] - len(packet["papers"])),
                   "papers": [{**paper, "analysis": analyses.get(paper["key"], {})} for paper in packet["papers"]]}
+        from library_server import stored_url
+        from bibliometrics import load_registry, journal_metric
+        registry, _ = load_registry(store.root)
+        report["interactive_library"] = stored_url(store.root)
+        report["high_impact_threshold"] = profile.get("library", {}).get("high_impact_threshold", 10)
+        for paper in report["papers"]:
+            paper["journal_metric"] = journal_metric(paper, registry)
         report_path = directory / "digest.md"
         report_path.write_text(markdown_report(report), encoding="utf-8")
         write_json(directory / "digest.json", report)
         body = html.escape(report_path.read_text(encoding="utf-8"))
         language = "en" if profile.get("language") == "en" else "zh-CN"
-        (directory / "digest.html").write_text('<!doctype html><html lang="' + language + '"><meta charset="utf-8"><title>Literature Digest</title><style>body{max-width:960px;margin:40px auto;padding:0 24px;color:#213547;font:17px/1.8 system-ui}pre{white-space:pre-wrap;font:inherit}</style><pre>' + body + '</pre></html>', encoding="utf-8")
+        toolbar = '<p><a href="../../library/index.html">Library</a>'
+        if report["interactive_library"]:
+            toolbar += ' · <a href="' + html.escape(report["interactive_library"] + "?digest=" + digest_id, quote=True) + '">Favorite papers</a>'
+        toolbar += "</p>"
+        (directory / "digest.html").write_text('<!doctype html><html lang="' + language + '"><meta charset="utf-8"><title>Literature Digest</title><style>body{max-width:960px;margin:40px auto;padding:0 24px;color:#213547;font:17px/1.8 system-ui}pre{white-space:pre-wrap;font:inherit}</style>' + toolbar + '<pre>' + body + '</pre></html>', encoding="utf-8")
         channel = profile["delivery"]["channel"]
         status = "archived" if channel == "local" or (not report["papers"] and not profile["delivery"].get("notify_empty")) else "pending"
         with store.db:
@@ -846,6 +904,8 @@ def delivery(workspace, digest_id, status, receipt="", error=""):
 
 def status_report(workspace):
     from reading import reading_info
+    from favorites import learned_model
+    from library_server import stored_url
     store = Store(workspace)
     try:
         profile = profile_for(workspace)
@@ -860,6 +920,9 @@ def status_report(workspace):
             if state == "needs-review":
                 reading_issues.append({"paper_key": row[0], "status": state})
         return {"stored_papers": store.db.execute("SELECT COUNT(*) FROM papers").fetchone()[0],
+                "favorite_count": store.db.execute("SELECT COUNT(*) FROM paper_favorites WHERE starred=1").fetchone()[0],
+                "learned_keyword_count": len(learned_model(store, profile)["terms"]),
+                "interactive_library": stored_url(workspace),
                 "archived_digests": store.db.execute("SELECT COUNT(*) FROM digests").fetchone()[0],
                 "pending_deliveries": [dict(row) for row in store.db.execute("SELECT * FROM deliveries WHERE status IN ('pending','failed','uncertain')")],
                 "incomplete_queries": incomplete,
@@ -874,9 +937,14 @@ def status_report(workspace):
 
 
 def execute(args, workspace, profile):
-    if args.command in {"collect", "prepare", "archive"} and profile.get("preferences_confirmed") is False:
-        raise ValueError("Complete the onboarding preferences with workspace.py configure --confirm before collecting")
+    if args.command in {"collect", "prepare", "archive", "library", "favorite"} and profile.get("preferences_confirmed") is False:
+        raise ValueError("Complete onboarding with workspace.py configure --confirm before running")
     if args.command == "collect":
+        from library_server import ensure_running
+        try:
+            ensure_running(workspace, profile)
+        except (OSError, RuntimeError, ValueError) as error:
+            print(json.dumps({"library_error": str(error)}, ensure_ascii=False), file=sys.stderr)
         result = collect(workspace, profile, only_source=args.source)
         print(json.dumps({"coverage_complete": result["coverage_complete"], "stored_papers": result["stored_papers"], "relevant_pending": result["relevant_pending"]}))
         return 0 if result["coverage_complete"] else 2
@@ -891,10 +959,16 @@ def execute(args, workspace, profile):
     elif args.command == "reading":
         from reading import execute as reading_execute
         print(json.dumps(reading_execute(args, workspace, profile), ensure_ascii=False, indent=2))
+    elif args.command == "favorite":
+        from favorites import execute as favorite_execute
+        print(json.dumps(favorite_execute(args, workspace, profile), ensure_ascii=False, indent=2))
     elif args.command == "library":
+        from library_server import ensure_running
+        info = ensure_running(workspace, profile)
         store = Store(workspace)
         try:
-            print(render_library(store, profile))
+            path = render_library(store, profile)
+            print(info["url"] if info else path)
         finally:
             store.close()
     return 0
@@ -922,11 +996,21 @@ def main():
     sending.add_argument("--error", default="")
     commands.add_parser("status")
     commands.add_parser("library")
+    serving = commands.add_parser("serve")
+    serving.add_argument("--port", type=int, default=0)
     from reading import register_parser
     register_parser(commands)
+    from favorites import register_parser as register_favorites
+    register_favorites(commands)
     args = parser.parse_args()
     workspace = Path(args.workspace).resolve()
     profile = profile_for(workspace)
+    if args.command == "serve":
+        if profile.get("preferences_confirmed") is False:
+            raise ValueError("Complete onboarding before starting the interactive library")
+        from library_server import serve
+        serve(workspace, args.port)
+        return 0
     if args.command == "status":
         return execute(args, workspace, profile)
     with WorkspaceLock(workspace):

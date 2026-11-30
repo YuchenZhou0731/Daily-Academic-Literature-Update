@@ -26,3 +26,6 @@ packets/
 reports/
 library/
 reading/
+library-server.json
+library-server.log
+journal-metrics.json

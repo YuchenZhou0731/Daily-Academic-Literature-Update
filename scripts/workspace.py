@@ -18,7 +18,7 @@ from digest import WorkspaceLock, load_json, write_json
 
 SKILL = Path(__file__).resolve().parent.parent
 CONFIGURABLE = {"language", "timezone", "schedule", "delivery", "collection", "digest", "journals", "sources",
-                "topics", "excluded_terms", "journal_watch", "selection_guidance", "preferences_confirmed"}
+                "topics", "excluded_terms", "journal_watch", "selection_guidance", "preferences_confirmed", "learning", "library"}
 
 
 def merge(existing, update):

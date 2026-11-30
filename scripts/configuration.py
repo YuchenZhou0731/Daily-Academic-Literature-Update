@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -51,7 +52,7 @@ def validate_profile(profile, allow_draft=False):
     for field in ("digest", "collection", "delivery"):
         if not isinstance(profile.get(field), dict):
             raise ValueError(f"{field} must be a JSON object")
-    for field in ("schedule", "journals", "credentials"):
+    for field in ("schedule", "journals", "credentials", "learning", "library"):
         if field in profile and not isinstance(profile[field], dict):
             raise ValueError(f"{field} must be a JSON object")
     if not isinstance(profile.get("topics"), list):
@@ -86,7 +87,7 @@ def validate_profile(profile, allow_draft=False):
             raise ValueError("Each topic needs require_all keyword groups")
         for group in groups:
             strings(group, "Keyword alternatives", False)
-        for field in ("boost_terms", "exclude_title_terms"):
+        for field in ("boost_terms", "exclude_title_terms", "context_any", "require_title_any"):
             strings(topic.get(field, []), field)
         for rule in topic.get("subtopic_rules", []):
             if not isinstance(rule.get("label"), str) or not rule["label"].strip():
@@ -141,6 +142,22 @@ def validate_profile(profile, allow_draft=False):
                 raise ValueError("Use unique weekday codes: MO TU WE TH FR SA SU")
     elif schedule.get("enabled"):
         raise ValueError("A manual schedule cannot be enabled")
+    learning = profile.get("learning", {})
+    if not isinstance(learning.get("enabled", True), bool):
+        raise ValueError("learning.enabled must be boolean")
+    integer(learning.get("max_keywords", 16), "learning.max_keywords", 1, 40)
+    integer(learning.get("background_limit", 1000), "learning.background_limit", 1, 5000)
+    boost = learning.get("max_score_boost", 6)
+    if type(boost) not in (int, float) or not math.isfinite(boost) or not 0 <= boost <= 12:
+        raise ValueError("learning.max_score_boost must be finite and between 0 and 12")
+    strings(learning.get("seed_terms", []), "learning.seed_terms")
+    library = profile.get("library", {})
+    if not isinstance(library.get("interactive", False), bool):
+        raise ValueError("library.interactive must be boolean")
+    integer(library.get("port", 8765), "library.port", 0, 65535)
+    threshold = library.get("high_impact_threshold", 10)
+    if type(threshold) not in (int, float) or not math.isfinite(threshold) or threshold < 0:
+        raise ValueError("library.high_impact_threshold must be finite and nonnegative")
     for source, config in profile.get("credentials", {}).items():
         if source not in {"openalex", "scopus"} or not isinstance(config, dict):
             raise ValueError("Credential configuration must name a supported provider")

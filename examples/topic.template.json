@@ -1,9 +1,32 @@
 {
   "id": "xxx",
   "label": "xxx",
-  "queries": ["xxx"],
-  "require_all": [["xxx"]],
-  "boost_terms": ["xxx"],
-  "exclude_title_terms": ["xxx"],
-  "subtopic_rules": [{"label": "xxx", "terms": ["xxx"]}]
+  "queries": [
+    "xxx"
+  ],
+  "require_all": [
+    [
+      "xxx"
+    ]
+  ],
+  "boost_terms": [
+    "xxx"
+  ],
+  "exclude_title_terms": [
+    "xxx"
+  ],
+  "subtopic_rules": [
+    {
+      "label": "xxx",
+      "terms": [
+        "xxx"
+      ]
+    }
+  ],
+  "context_any": [
+    "xxx"
+  ],
+  "require_title_any": [
+    "xxx"
+  ]
 }

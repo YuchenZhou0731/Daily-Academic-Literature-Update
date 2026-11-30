@@ -1,6 +1,6 @@
 ---
 name: literature-digest-skill
-description: "Set up and maintain a user-configured literature digest, searchable local library, and selected-paper reading queue. Use for recurring paper discovery, research-interest or journal changes, evidence-linked reading cards, and retrying collection or delivery."
+description: "Set up and maintain a configurable literature digest, searchable library, starred papers, learned keyword preferences and reading queue. Use for recurring discovery, preference changes, favorites, library sorting, verified journal metrics and delivery recovery."
 ---
 
 # Literature Digest Skill
@@ -23,7 +23,7 @@ Commands below use `python -I -B scripts/digest.py --workspace "xxx"`:
 
 1. `status`: reconcile pending/failed/uncertain deliveries before sending anything again. Reuse an existing report when retrying delivery. A failed source is not evidence of no new papers.
 2. `collect`: store candidates before ranking. Read `collection.json`, including failed/capped queries, frozen windows, caught-up flags and cooldowns. Exit code 2 means partial coverage and permits reviewing the retrieved candidates. Preserve checkpoints and deduplication history.
-3. `prepare`: read the packet's `review_pool`, `selection_guidance`, evidence and source coverage. Lexical scores organize review; they do not establish scientific quality or actual relevance. Curate with `prepare --keys "xxx" "xxx"`, up to the user's limit. Use `--no-selection --selection-note "xxx"` when nothing warrants recommendation. Never pad the result to reach the limit.
+3. `prepare`: read the packet's `review_pool`, `selection_guidance`, `preferences`, evidence and source coverage. The bounded `preference_boost` from explicit favorites only ranks already eligible candidates. Lexical scores do not establish scientific quality or actual relevance. Curate with `prepare --keys "xxx" "xxx"`, up to the user's limit. Use `--no-selection --selection-note "xxx"` when nothing warrants recommendation. Never pad the result to reach the limit.
 4. Write analysis JSON with exactly one entry per selected key:
 
    ```json
@@ -46,4 +46,12 @@ Use the actual interpreter, installed script and private workspace. If protected
 
 This starts only when the user selects a saved paper. Read [reading.md](references/reading.md) before attaching a document or producing a card. Queueing a paper does not authorize publisher login or automatic downloads. An attached file is `fulltext-ready`; only actual reading with source-hash and page/section evidence supports `fulltext-read`.
 
-The local HTML library copies requests for the assistant to process; its buttons do not modify the database. Commands and private paths belong to that user's workspace, not to the shared repository.
+Reading buttons copy requests for the assistant to process. Commands and private paths belong to that user's workspace, not to the shared repository.
+
+## Favorites, interactive library and metrics
+
+Read [favorites.md](references/favorites.md) for explicit stars and local keyword learning. `favorite add/remove --key "xxx"`, `favorite list/keywords` and `favorite ignore/restore --term "xxx"` use stored paper keys/DOIs. Resolve requests such as "today's second paper" against the actual dated report, regardless of the current display order. Recommendation, DOI clicks or reading-queue membership do not authorize a star. Learning extracts title/abstract terms, not full-text or author keywords; users can ignore terms, unstar or disable learning. Never rewrite their queries automatically.
+
+When `library.interactive` is enabled, `library` and `collect` start/reuse a loopback service without opening browser windows. Its returned URL supports persistent stars, filters and sorting; the static snapshot clearly labels its fallback buttons as copy requests. The service and user's computer must be running for live writes. Keep its runtime files and learned state in the private workspace.
+
+Read [bibliometrics.md](references/bibliometrics.md) for delivery/publication dates, citation-source selection, journal sorting and verified JIF badges. Before archiving, check missing/outdated metrics for selected journals when a primary source is accessible. Store verified metric years and sources in the private registry; unresolved metrics do not block delivery. The badge threshold is configurable. Missing values stay unknown, preprints do not inherit a journal JIF, and display sorting does not change report numbering.
