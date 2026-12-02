@@ -11,7 +11,9 @@ Build the prompt from the confirmed profile and actual machine:
 - Exact interpreter, installed Skill script and private workspace.
 - User's timezone, frequency, time and selected weekdays; report maximum and preprint/journal policy.
 - Read profile and status before collection; reconcile uncertain delivery and keep deduplication history.
-- Collect, inspect partial-coverage evidence, curate the actual abstract/title pool, analyze in the chosen language, archive, deliver, then record a real receipt.
+- Collect, inspect coverage and curate actual title/abstract evidence. Apply the configured full-text-first policy only to selected recommendations, then write the five-section analysis, archive, deliver and record a real receipt.
+- Exclude library members as well as archived papers; if admission changes after preparation, select fresh candidates. Do not use `--include-archived` or reset history to fill a daily quota. Manual searches, admissions and notes do not generate extra digests or notifications.
+- Preserve private notes; they are not paper evidence or keyword-training input. Record access failures and use the available abstract when full text cannot be read.
 - Treat exit code 2 as incomplete coverage; continue with retrieved candidates. Never turn source failure into “no new papers.”
 - Keep quiet when no papers qualify and no new actionable problem exists, unless empty digests were requested.
 - Do not change global permissions, register accounts, reopen browser helpers or download every paper during recurring runs.

@@ -20,9 +20,10 @@ import urllib.parse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from digest import Store, library_data, library_html, load_json, now, profile_for, write_json
 from favorites import active_favorites, ignore_term, learned_model, set_favorite
+from library_tools import SearchError, NoteConflict, add_paper, existing_key, is_member, save_note, workspace_search
 
 
-VERSION = "literature-library-v2"
+VERSION = "literature-library-v4"
 
 
 def workspace_id(workspace):
@@ -90,6 +91,9 @@ class LibraryServer(ThreadingHTTPServer):
         self.workspace = Path(workspace).resolve()
         self.token = secrets.token_urlsafe(32)
         self.mutex = threading.RLock()
+        self.searcher = lambda query: workspace_search(self.workspace, query)
+        self.search_cache = {}
+        self.search_slots = threading.BoundedSemaphore(2)
         super().__init__(("127.0.0.1", port), LibraryHandler)
 
     def info(self):
@@ -167,7 +171,7 @@ class LibraryHandler(BaseHTTPRequestHandler):
             self.respond(403, {"error": "Request is not from this library session"})
             return
         route = urllib.parse.urlsplit(self.path).path
-        if route not in {"/api/favorite", "/api/learning/ignore", "/api/learning/restore"}:
+        if route not in {"/api/favorite", "/api/learning/ignore", "/api/learning/restore", "/api/search", "/api/import", "/api/note"}:
             self.respond(404, {"error": "Not found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -175,16 +179,60 @@ class LibraryHandler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 8192:
+            if not 0 < length <= (128000 if route == "/api/note" else 8192):
                 raise ValueError("Invalid request size")
             body = json.loads(self.rfile.read(length))
             if not isinstance(body, dict):
                 raise ValueError("Expected a JSON object")
+            if route == "/api/search":
+                query = body.get("query")
+                if not isinstance(query, str) or not 3 <= len(query.strip()) <= 500:
+                    raise ValueError("请输入 3—500 字符的 DOI 或论文题名")
+                if not self.server.search_slots.acquire(blocking=False):
+                    self.respond(429, {"error": "已有检索正在进行，请稍后重试"})
+                    return
+                try:
+                    found = self.server.searcher(query)
+                finally:
+                    self.server.search_slots.release()
+                with self.server.mutex:
+                    clock = time.monotonic()
+                    cache = self.server.search_cache
+                    for key in list(cache):
+                        if cache[key]["expires"] < clock:
+                            del cache[key]
+                    while len(cache) > 80:
+                        del cache[next(iter(cache))]
+                    store = Store(self.server.workspace)
+                    try:
+                        results = []
+                        for paper in found["papers"][:16]:
+                            identifier = secrets.token_urlsafe(18)
+                            cache[identifier] = {"paper": paper, "expires": clock + 900}
+                            known = existing_key(store, paper)
+                            results.append({**paper, "result_id": identifier, "existing_key": known,
+                                            "in_library": bool(known and is_member(store, known))})
+                        self.respond(200, {"query": found["query"], "mode": found["mode"], "sources": found["sources"], "warnings": found.get("warnings", []), "results": results})
+                    finally:
+                        store.close()
+                return
             with self.server.mutex:
                 store = Store(self.server.workspace)
                 try:
                     profile = profile_for(self.server.workspace)
-                    if route == "/api/favorite":
+                    if route == "/api/import":
+                        identifier = body.get("result_id")
+                        if not isinstance(identifier, str) or len(identifier) > 100:
+                            raise ValueError("检索结果标识无效")
+                        found = self.server.search_cache.get(identifier)
+                        if not found or found["expires"] < time.monotonic():
+                            raise ValueError("检索结果已失效，请重新搜索后选择")
+                        result = add_paper(store, found["paper"])
+                    elif route == "/api/note":
+                        if not isinstance(body.get("key"), str) or len(body["key"]) > 256:
+                            raise ValueError("文献标识无效")
+                        result = save_note(store, body["key"], body.get("text"), body.get("revision"))
+                    elif route == "/api/favorite":
                         key = body.get("key")
                         if not isinstance(key, str) or len(key) > 256:
                             raise ValueError("Invalid paper identifier")
@@ -196,6 +244,10 @@ class LibraryHandler(BaseHTTPRequestHandler):
                     self.respond(200, result)
                 finally:
                     store.close()
+        except NoteConflict as error:
+            self.respond(409, {"error": str(error), "current": error.current})
+        except SearchError as error:
+            self.respond(502, {"error": str(error)})
         except (ValueError, OSError, KeyError, sqlite3.Error) as error:
             self.respond(400, {"error": str(error)})
 

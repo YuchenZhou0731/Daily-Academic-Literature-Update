@@ -12,6 +12,7 @@ from digest import Store, assess, fingerprint, load_json, normalized, now, rende
 
 FIELDS = ("summary", "objective", "method", "result", "limitations", "relevance", "next_action")
 LABELS = {"summary": "概述", "objective": "研究目标", "method": "方法", "result": "结果", "limitations": "局限与适用条件", "relevance": "研究关联", "next_action": "下一步", "model_assumptions": "模型假设", "data_validation": "数据与验证", "reproducibility": "复现信息"}
+LABELS.update({"method": "研究方法", "result": "研究结果", "conclusion": "研究结论", "limitations": "不足与讨论"})
 
 
 def excerpt_text(value):
@@ -42,6 +43,19 @@ def add(store, identifier, reason=""):
     key = store.resolve_key(identifier)
     entry = queue_entry(store, key) or {"status": "queued", "requested_at": now(), "source": None, "card_id": None}
     entry["reason"] = reason or entry.get("reason") or "用户选定待精读"
+    save_entry(store, key, entry)
+    return key
+
+
+def record_access(store, identifier, outcome, reason, source_url=""):
+    if outcome not in {"available", "unavailable", "failed"} or not isinstance(reason, str) or not reason.strip():
+        raise ValueError("Record available/unavailable/failed with the actual access result")
+    if source_url and not safe_url(source_url):
+        raise ValueError("Access source URL must use HTTP or HTTPS")
+    key = store.resolve_key(identifier)
+    entry = queue_entry(store, key) or {"status": "queued", "requested_at": now(), "source": None, "card_id": None,
+                                       "reason": "推荐文献全文优先阅读"}
+    entry["access_check"] = {"outcome": outcome, "reason": reason.strip(), "url": source_url, "checked_at": now()}
     save_entry(store, key, entry)
     return key
 
@@ -106,6 +120,10 @@ def review(store, identifier, input_path):
         raise ValueError("Only an explicitly completed full-text reading can advance this status")
     if any(not isinstance(card.get(field), str) or not card[field].strip() for field in FIELDS):
         raise ValueError("The reading card is missing a required non-empty section")
+    if card.get("summary_schema") == "2" and not str(card.get("conclusion", "")).strip():
+        raise ValueError("A five-section reading card needs a conclusion")
+    if card.get("source_version", "publisher") not in {"publisher", "preprint", "accepted-manuscript", "user-supplied"}:
+        raise ValueError("Use a supported source_version label")
     if any(field in card and not isinstance(card[field], str) for field in LABELS):
         raise ValueError("Reading-card sections must be text")
     evidence = card.get("evidence")
@@ -125,6 +143,8 @@ def review(store, identifier, input_path):
         covered.add(item["field"])
     if not {"method", "result"}.issubset(covered):
         raise ValueError("Method and result each need a source location and supporting excerpt")
+    if card.get("summary_schema") == "2" and "conclusion" not in covered:
+        raise ValueError("A full-text conclusion needs a source location and supporting excerpt")
     card = {**card, "title": store.get(key)["title"], "reviewed_at": now(), "source_path": entry["source"]["path"],
             "excerpt_check": "matched-attached-text" if source_text is not None else "PDF-locations-recorded; not automatically text-verified"}
     card_id = fingerprint({name: value for name, value in card.items() if name != "reviewed_at"})[:24]
@@ -219,6 +239,11 @@ def register_parser(commands):
     attachment.add_argument("--key", required=True)
     attachment.add_argument("--file", required=True)
     attachment.add_argument("--source-url", default="")
+    access = sub.add_parser("access")
+    access.add_argument("--key", required=True)
+    access.add_argument("--outcome", required=True, choices=["available", "unavailable", "failed"])
+    access.add_argument("--reason", required=True)
+    access.add_argument("--source-url", default="")
     review_parser = sub.add_parser("review")
     review_parser.add_argument("--key", required=True)
     review_parser.add_argument("--card", required=True)
@@ -239,6 +264,9 @@ def execute(args, workspace, profile):
             result = {"paper_key": add(store, args.key, args.reason)}
         elif action == "attach":
             key = attach(store, args.key, args.file, args.source_url)
+            result = {"paper_key": key, **reading_info(store, key)}
+        elif action == "access":
+            key = record_access(store, args.key, args.outcome, args.reason, args.source_url)
             result = {"paper_key": key, **reading_info(store, key)}
         elif action == "review":
             result = {"card_path": str(review(store, args.key, args.card))}

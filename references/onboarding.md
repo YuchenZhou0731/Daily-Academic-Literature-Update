@@ -17,7 +17,7 @@ If the user does not specify a setting, propose it visibly rather than presentin
 3. Run `python -I -B scripts/workspace.py --workspace "xxx" init` after replacing the path placeholder.
 4. Read the draft `profile.json`. All user-fillable values are `xxx`; fill them from the conversation, propose technical settings when needed, and clear unused optional values. Keep required JSON types: numeric and boolean values must not remain quoted placeholders. Run `configure --patch "xxx" --confirm` with the completed patch file only after every placeholder is resolved. At least one actual topic is required.
 5. Run `doctor` and inspect `unresolved_fields`. Add API sources only when selected and accessible. Crossref and arXiv are available without keys; neither is a supplied research preference.
-   Resolve the `learning` and `library` placeholders too: local learning, optional seed terms, interactive mode/port and JIF badge threshold. These add no scheduler or external model API.
+   Resolve `learning`, `library` and `summary` too: local learning, optional seed terms, interactive mode/port, JIF threshold, full-text-first preference and bounded access attempts. These add no scheduler or external model API.
 6. Collect with conservative page/runtime budgets, review a small candidate pool and archive a local digest. Record network, evidence and coverage limitations honestly.
 7. If the user requested recurring delivery, register/update a scheduler through the host and follow the separate unattended acceptance steps in `scheduling.md`.
 

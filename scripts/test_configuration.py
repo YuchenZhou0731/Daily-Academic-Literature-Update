@@ -35,7 +35,8 @@ FILLED = {
     "journals": {"mode": "any", "names": [], "exclude": []}, "journal_watch": [],
     "topics": [TOPIC], "excluded_terms": [], "selection_guidance": [],
     "learning": {"enabled": True, "max_keywords": 16, "max_score_boost": 6, "background_limit": 100, "seed_terms": []},
-    "library": {"interactive": False, "port": 0, "high_impact_threshold": 10}
+    "library": {"interactive": False, "port": 0, "high_impact_threshold": 10},
+    "summary": {"fulltext_first": True, "max_access_routes_per_paper": 4}
 }
 
 
@@ -232,7 +233,7 @@ class ConfigurationTests(unittest.TestCase):
         path = digest.archive(self.root, profile, packet, analysis)
         content = path.read_text(encoding="utf-8")
         self.assertIn("Literature digest", content)
-        self.assertIn("full text not read", content)
+        self.assertIn("<small>Full text was not obtained</small>", content)
         self.assertIn("Relevant to the configured keywords.", content)
         self.assertIn('lang="en"', path.with_suffix(".html").read_text(encoding="utf-8"))
 

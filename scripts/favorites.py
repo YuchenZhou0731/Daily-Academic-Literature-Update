@@ -170,6 +170,9 @@ def set_favorite(store, profile, identifier, starred):
         old = store.db.execute("SELECT starred FROM paper_favorites WHERE paper_key=?", (key,)).fetchone()
         if old is None or bool(old[0]) != starred:
             store.db.execute("INSERT OR REPLACE INTO paper_favorites VALUES (?,?,?)", (key, int(starred), now()))
+        if starred:
+            from library_tools import register
+            register(store, key, "favorite")
         model = learned_model(store, profile)
     return {"key": key, "starred": starred, "learning": model}
 

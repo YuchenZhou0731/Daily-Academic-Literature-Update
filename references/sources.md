@@ -29,4 +29,4 @@ Credentials are attached only to the exact official HTTPS API host. Authenticate
 
 Crossref cursors and Scopus offsets resume frozen windows. Changing query wording or effective page size changes checkpoint identity; old records remain stored. Scopus offset retrieval stops at 5,000 and reports incomplete coverage. A cap, API error or source cooldown is not a confirmed zero-result search.
 
-The daily collector does not download full text. Full-text work remains an explicit selected-paper action described in `reading.md`.
+The Python collector retrieves metadata. The assistant follows the configured selected-paper full-text policy in [reading.md](reading.md) after curation. Manual DOI/title search uses Crossref, DataCite DOI fallback and configured OpenAlex; see [library-management.md](library-management.md). These manual results enter the library only after explicit admission.

@@ -30,6 +30,8 @@ Replace every `xxx` before confirmation. Use native JSON numbers and booleans wh
 | `learning.background_limit` / `seed_terms` | 1–5000 background records; optional user terms, empty array when unused |
 | `library.interactive` / `port` | Enable the loopback service; port 0 chooses a free port |
 | `library.high_impact_threshold` | Nonnegative JIF threshold; a badge requires a strictly greater verified value |
+| `summary.fulltext_first` | Boolean; attempt lawful full text for selected recommendations before summarizing |
+| `summary.max_access_routes_per_paper` | Integer from 1 to 10; bounded access attempts per selected paper |
 
 ## Topic example
 
@@ -69,5 +71,7 @@ Fill journal names using verified names. `prefer` changes ranking; `only` exclud
 No journal metrics or domain lists are bundled. The assistant can verify JIF values against accessible primary sources and store a private `journal-metrics.json`; see [bibliometrics.md](bibliometrics.md). JCR/CAS ranks and institutional lists need separate dated evidence. Different providers classify document types differently; an unknown type is not silently called a journal article.
 
 `preferences_confirmed`, `previously_delivered_dois` and stored deliveries serve different purposes. The first records onboarding completion; the latter two prevent duplicate notifications. Configuration edits must not clear delivery history. Keys live in protected storage; `credentials` contains references only.
+
+Older profiles without `summary` use full-text-first with up to four access routes; set `fulltext_first` to false for an abstract-only preference. All new template values remain `xxx`. File attachment alone never marks full text read.
 
 The static library UI and reading-card labels currently use Chinese. English digest reports and agent-written analysis are supported. The configured timezone controls report dates; API discovery windows retain their documented source-date semantics.

@@ -22,7 +22,9 @@ def english_report(report):
     for index, paper in enumerate(report["papers"], 1):
         analysis = paper.get("analysis", {})
         title = analysis.get("title_local") or analysis.get("title_zh") or paper["title"]
-        evidence = "Database abstract read; full text not read" if paper.get("abstract") else "Title and metadata only; abstract and full text not read"
+        fulltext = analysis.get("reading_basis") == "fulltext"
+        version = analysis.get("source_version", "publisher")
+        evidence = ("Full text read (" + version + ")") if fulltext else "Database abstract" if paper.get("abstract") else "Title and metadata only"
         lines += [f"## {index}. {title}", "", paper["title"], "",
                   "- Topics: " + "; ".join(topic["label"] for topic in paper["topics"]),
                   "- Sources: " + ", ".join(paper["sources"]),
@@ -33,12 +35,15 @@ def english_report(report):
                   "- Authors: " + ("; ".join(paper.get("authors", [])) or "Not provided") + (" (first author only)" if paper.get("authors_scope") == "first-author" else ""),
                   "- DOI: " + (paper.get("doi") or "Not provided"),
                   "- Link: " + (safe_url(paper.get("url")) or "Not provided"), "- Evidence: " + evidence, ""]
+        if not fulltext and paper.get("abstract"):
+            lines += ["<small>Full text was not obtained</small>", ""]
         metric_lines = report_metric_lines(paper, "en", report.get("high_impact_threshold", 10))
         if metric_lines:
             lines += metric_lines + [""]
-        for field, label in (("relevance", "Research relevance"), ("goal", "Objective"), ("method", "Method"), ("result", "Abstract-reported findings"), ("limitation", "Evidence boundary")):
-            if analysis.get(field):
-                lines += [f"**{label}:** {analysis[field]}", ""]
+        for field, label in (("relevance", "Research relevance"), ("goal", "Research objective"), ("method", "Research method"), ("result", "Research results"), ("conclusion", "Research conclusion"), ("discussion", "Limitations and discussion")):
+            value = analysis.get(field) or (analysis.get("limitation") if field == "discussion" else "")
+            if value:
+                lines += [f"**{label}:** {value}", ""]
         if not analysis:
             lines += ["No agent analysis has been added. The following text is supplied by the metadata source.", ""]
         if paper.get("abstract"):

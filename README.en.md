@@ -2,7 +2,7 @@
 
 [中文说明](README.md)
 
-A user-configured paper discovery workflow, searchable local library and selected-paper reading queue, primarily for Codex. Python handles retrieval, deduplication, evidence storage and archival. The assistant reviews actual titles/abstracts and writes the digest. Scheduling and notifications require the host's supported tools.
+A configurable discovery workflow and local library with DOI/title lookup, notes and selected-paper reading, primarily for Codex. Python handles retrieval, deduplication and archival. The assistant curates papers and summarizes actual full text or available abstracts under the configured policy. Scheduling and notifications require host tools.
 
 ## Personalize it in conversation
 
@@ -54,6 +54,18 @@ python -I -B scripts/digest.py --workspace "xxx" prepare
 
 The initial profile is an unconfirmed placeholder draft, not an executable preference preset. `doctor` lists unresolved fields. `prepare` creates a review packet after configuration; the assistant must curate it and write evidence-grounded analysis before archival. Python alone does not generate an AI assessment or send notifications.
 
+## Library lookup, notes and summaries
+
+The interactive library searches DOI, DOI links or titles through Crossref, DataCite DOI fallback and configured OpenAlex. Search does not add records: verify the identity, then select **加入文献库**. Existing records can be opened without another admission.
+
+Routine recommendations exclude library members and archived papers, with another check before archival. Manual admission, favorites and saved notes create membership; clearing a note or removing a star does not make the paper new. Raw discovery metadata remains a separate candidate pool. Counts distinguish displayed records, library members and pending candidates.
+
+Each paper has a collapsible private note editor with persistent plain-text storage, local search and revision conflict protection. Notes are not published evidence or automatic learning inputs.
+
+Summaries use research objective, method, results, conclusion, and limitations/discussion. Configure `summary.fulltext_first` and `summary.max_access_routes_per_paper` from the `xxx` templates. Full-text status requires actual reading and a verified source-hashed card. When only the abstract is available, reports show a small access note; unknown details remain undetermined. Manuscript/preprint versions stay labeled.
+
+See [library management](references/library-management.md) and [reading](references/reading.md).
+
 ## Sources and keys
 
 - Crossref is an available public metadata source; an abstract may be unavailable.
@@ -82,9 +94,9 @@ When protected keys require normal-user execution, authorize only the fixed coll
 
 The workflow distinguishes title-only metadata, abstracts and actually read full text. Preprints remain labeled; issue/index dates are not presented as verified first-online dates. Failed/capped queries retain coverage state. A source failure is not proof of no new papers. Lexical ranking is not scientific-quality assessment.
 
-Reports, metadata, SQLite state, favorites, learned terms, metric registries, delivery receipts and reading materials stay in the private workspace. Full-text reading is opt-in; attaching a document does not mark it read. The library UI and reading-card labels currently use Chinese; digest reports and assistant-written analysis support English. Keyword extraction primarily supports English metadata plus configured seed terms.
+Reports, metadata, SQLite state, notes, favorites, learned terms, metric registries, delivery receipts and reading materials stay private. The assistant reads selected papers under the configured policy or an explicit reading request; attachment alone does not mark them read. The library UI and reading-card labels use Chinese; digest reports and analysis support English. Keyword extraction primarily supports English metadata plus configured seed terms.
 
-To upgrade, keep the existing private workspace and update Skill code. Existing records remain intact; new settings are optional for older profiles. Restart an active library service to load updated Python code.
+Before upgrading, back up the private workspace and stop its library service. Update code and restart with the same workspace. A one-time migration admits records from the old visible snapshot, favorites and reading history, preserving reports and delivery state. It does not admit the entire raw cache. New settings remain optional for older profiles; see [upgrade details](references/library-management.md#upgrade-an-existing-workspace).
 
 ## Development
 

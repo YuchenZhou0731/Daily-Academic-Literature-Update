@@ -52,7 +52,7 @@ def validate_profile(profile, allow_draft=False):
     for field in ("digest", "collection", "delivery"):
         if not isinstance(profile.get(field), dict):
             raise ValueError(f"{field} must be a JSON object")
-    for field in ("schedule", "journals", "credentials", "learning", "library"):
+    for field in ("schedule", "journals", "credentials", "learning", "library", "summary"):
         if field in profile and not isinstance(profile[field], dict):
             raise ValueError(f"{field} must be a JSON object")
     if not isinstance(profile.get("topics"), list):
@@ -142,6 +142,10 @@ def validate_profile(profile, allow_draft=False):
                 raise ValueError("Use unique weekday codes: MO TU WE TH FR SA SU")
     elif schedule.get("enabled"):
         raise ValueError("A manual schedule cannot be enabled")
+    summary = profile.get("summary", {})
+    if not isinstance(summary.get("fulltext_first", True), bool):
+        raise ValueError("summary.fulltext_first must be boolean")
+    integer(summary.get("max_access_routes_per_paper", 4), "summary.max_access_routes_per_paper", 1, 10)
     learning = profile.get("learning", {})
     if not isinstance(learning.get("enabled", True), bool):
         raise ValueError("learning.enabled must be boolean")

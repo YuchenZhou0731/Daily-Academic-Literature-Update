@@ -116,5 +116,9 @@
     "interactive": "xxx",
     "port": "xxx",
     "high_impact_threshold": "xxx"
+  },
+  "summary": {
+    "fulltext_first": "xxx",
+    "max_access_routes_per_paper": "xxx"
   }
 }

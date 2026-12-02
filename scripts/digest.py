@@ -189,7 +189,13 @@ class Store:
           CREATE TABLE IF NOT EXISTS paper_favorites (paper_key TEXT PRIMARY KEY REFERENCES papers(key), starred INTEGER NOT NULL CHECK(starred IN (0,1)), updated TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS learning_exclusions (term TEXT PRIMARY KEY, updated TEXT NOT NULL);
           CREATE TABLE IF NOT EXISTS preference_cache (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS paper_summaries (paper_key TEXT PRIMARY KEY REFERENCES papers(key), payload TEXT NOT NULL, updated TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS library_items (paper_key TEXT PRIMARY KEY REFERENCES papers(key), origin TEXT NOT NULL, added TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS paper_notes (paper_key TEXT PRIMARY KEY REFERENCES papers(key), text TEXT NOT NULL, revision INTEGER NOT NULL, updated TEXT NOT NULL);
+          INSERT OR IGNORE INTO library_items SELECT i.paper_key,'digest',MIN(g.created) FROM digest_items i JOIN digests g ON g.id=i.digest_id GROUP BY i.paper_key;
         """)
+        from library_tools import migrate_legacy
+        migrate_legacy(self)
 
     def close(self):
         self.db.close()
@@ -285,7 +291,7 @@ class Store:
         model = learned_model(self, profile)
         query = "SELECT * FROM papers"
         if not include_archived:
-            query += " WHERE key NOT IN (SELECT paper_key FROM digest_items)"
+            query += " WHERE key NOT IN (SELECT paper_key FROM digest_items UNION SELECT paper_key FROM library_items)"
         results = []
         for row in self.db.execute(query):
             paper = json.loads(row["payload"])
@@ -436,6 +442,12 @@ def openalex_paper(item):
     index = item.get("abstract_inverted_index") or {}
     words = sorted((position, word) for word, positions in index.items() for position in positions)
     location = item.get("primary_location") or {}
+    fulltext_urls = []
+    for candidate in [item.get("best_oa_location"), location, *(item.get("locations") or [])]:
+        for field in ("pdf_url", "landing_page_url"):
+            url = safe_url((candidate or {}).get(field))
+            if url and url not in fulltext_urls:
+                fulltext_urls.append(url)
     identifier = doi(item.get("doi"))
     return base_paper("OpenAlex", item.get("title"), " ".join(word for _, word in words), doi=identifier,
                       publication_type="journal-article" if item.get("type") == "article" and (location.get("source") or {}).get("type") == "journal" else item.get("type", "unknown"),
@@ -445,7 +457,7 @@ def openalex_paper(item):
                       identifiers=["openalex:" + item["id"].rsplit("/", 1)[-1]] if item.get("id") else [],
                       url="https://doi.org/" + identifier if identifier else safe_url(location.get("landing_page_url")),
                       preprint=item.get("type") == "preprint", issns=issns((location.get("source") or {}).get("issn")),
-                      citations=citation_snapshot("OpenAlex", item.get("cited_by_count")))
+                      citations=citation_snapshot("OpenAlex", item.get("cited_by_count")), fulltext_urls=fulltext_urls[:8])
 
 
 def scopus_paper(item):
@@ -692,6 +704,8 @@ def diverse_selection(candidates, limit):
 
 
 def prepare(workspace, profile, include_archived=False, selected_keys=None, selection_note=""):
+    from favorites import learned_model
+    from reading import reading_info
     store = Store(workspace)
     try:
         candidates = store.candidates(profile, include_archived)
@@ -703,13 +717,18 @@ def prepare(workspace, profile, include_archived=False, selected_keys=None, sele
                 raise ValueError("Selected keys must be unique, eligible and within the digest limit")
             selected = [lookup[key] for key in selected_keys]
         coverage_path = Path(workspace) / "collection.json"
+        for paper in selected:
+            paper["reading"] = reading_info(store, paper["key"])
         coverage = load_json(coverage_path) if coverage_path.exists() else {"coverage_complete": False, "queries": []}
         packet = {"created": now(), "profile_hash": fingerprint(profile), "rereview": include_archived,
-                  "language": profile.get("language", "zh-CN"), "selection_guidance": profile.get("selection_guidance", []),
+                  "language": profile.get("language", "zh-CN"), "preferences": learned_model(store, profile),
+                  "selection_guidance": profile.get("selection_guidance", []),
                   "pending_count": len(candidates), "limit": profile["digest"]["max_papers"], "coverage": coverage,
                   "selection_note": selection_note, "review_pool": candidates[:max(12, profile["digest"]["max_papers"] * 4)], "papers": selected}
-        from favorites import learned_model
-        packet["preferences"] = learned_model(store, profile)
+        packet["summary_policy"] = {"sections": ["研究目标", "研究方法", "研究结果", "研究结论", "不足与讨论"],
+                                    "fulltext_first": profile.get("summary", {}).get("fulltext_first", True),
+                                    "max_access_routes_per_paper": profile.get("summary", {}).get("max_access_routes_per_paper", 4),
+                                    "abstract_notice": "Full text was not obtained" if profile.get("language") == "en" else "未获取全文阅读权限"}
         path = Path(workspace) / "packets" / (fingerprint(packet)[:20] + ".json")
         write_json(path, packet)
         print(str(path.resolve()))
@@ -718,7 +737,8 @@ def prepare(workspace, profile, include_archived=False, selected_keys=None, sele
         store.close()
 
 
-def validate_analysis(packet, analysis):
+def validate_analysis(packet, analysis, store=None):
+    from summaries import validate_entry
     known = {paper["key"]: paper for paper in packet["papers"]}
     entries = analysis.get("papers", [])
     result = {}
@@ -732,9 +752,13 @@ def validate_analysis(packet, analysis):
             raise ValueError("Analysis needs a non-empty title_local and relevance")
         if entry.get("title_local") and entry.get("title_zh") and entry["title_local"] != entry["title_zh"]:
             raise ValueError("Conflicting localized titles")
-        if not known[key].get("abstract") and any(entry.get(field, "").strip() for field in ("goal", "method", "result", "limitation")):
-            raise ValueError("Title-only candidates cannot carry inferred goals, methods, results or limitations")
-        result[key] = {field: entry[field].strip() for field in ("title_local", "title_zh", "relevance", "goal", "method", "result", "limitation") if entry.get(field, "").strip()}
+        basis = validate_entry(known[key], entry, store)
+        result[key] = {field: entry[field].strip() for field in ("title_local", "title_zh", "relevance", "goal", "method", "result", "conclusion", "discussion", "limitation", "summary_schema", "source_sha256") if entry.get(field, "").strip()}
+        if entry.get("reading_basis") or entry.get("summary_schema") == "2":
+            result[key]["reading_basis"] = basis
+        if basis == "fulltext":
+            from reading import reading_info
+            result[key]["source_version"] = reading_info(store, key)["card"].get("source_version", "publisher")
     if set(result) != set(known):
         raise ValueError("Provide exactly one analysis entry for each selected paper")
     return result
@@ -751,10 +775,11 @@ def coverage_note(coverage):
 
 
 def markdown_report(report):
-    from bibliometrics import report_metric_lines
     if report.get("language") == "en":
         from reporting import english_report
         return english_report(report)
+    from bibliometrics import report_metric_lines
+    from summaries import SECTIONS, ABSTRACT_NOTICE
     lines = [f"# 个人文献日报 · {report['date']}", "", f"精选 {len(report['papers'])} 篇；{report['pending_after']} 篇相关候选仍待筛选。", "", coverage_note(report["coverage"]), ""]
     if report.get("interactive_library"):
         lines += ["[打开本期文献，加星收藏](" + report["interactive_library"] + "?digest=" + report["id"] + ")", ""]
@@ -772,14 +797,19 @@ def markdown_report(report):
                   f"- DOI：{paper.get('doi') or '未提供'}",
                   f"- 日期依据：{paper.get('publication_source') or ', '.join(paper['sources'])}；{'仅提供年份，近期发表尚不能确认' if paper.get('date_precision') == 'year' else '仅提供月份，具体日未提供' if paper.get('date_precision') == 'month' else '数据库所记日期，未另行确认首次在线发表时间'}",
                   f"- 原文入口：{safe_url(paper.get('url')) or '未提供'}",
-                  f"- 证据：{'已读取数据库摘要；未读取全文' if paper.get('abstract') else '仅标题与元数据；未读取摘要和全文'}", ""]
+                  f"- 阅读依据：{'已阅读全文（作者预印本版本）' if analysis.get('reading_basis') == 'fulltext' and analysis.get('source_version') == 'preprint' else '已阅读全文' if analysis.get('reading_basis') == 'fulltext' else '数据库摘要' if paper.get('abstract') else '仅标题与元数据'}", ""]
+        if analysis.get("reading_basis") != "fulltext" and paper.get("abstract"):
+            lines += ["<small>" + ABSTRACT_NOTICE + "</small>", ""]
         metric_lines = report_metric_lines(paper, threshold=report.get("high_impact_threshold", 10))
         if metric_lines:
             lines += metric_lines + [""]
         if analysis:
-            for field, label in (("relevance", "与研究的关联"), ("goal", "研究目标"), ("method", "方法"), ("result", "摘要报告的结果"), ("limitation", "摘要层面的边界")):
-                if analysis.get(field):
-                    lines += [f"**{label}：**{analysis[field]}", ""]
+            if analysis.get("relevance"):
+                lines += ["**与研究的关联：**" + analysis["relevance"], ""]
+            for field, label in SECTIONS:
+                value = analysis.get(field) or (analysis.get("limitation") if field == "discussion" else "")
+                if value:
+                    lines += [f"**{label}：**{value}", ""]
         else:
             lines += ["尚未添加 AI 解读，以下为数据库提供的摘要。", ""]
         if paper.get("abstract"):
@@ -791,15 +821,19 @@ def library_data(store, profile):
     from reading import decorate_library
     from favorites import decorate_library as favorite_decoration, learned_model
     from bibliometrics import decorate_library as metric_decoration
+    from library_tools import include_members, decorate as catalog_decoration
     archived = {}
     for row in store.db.execute("SELECT payload FROM digests ORDER BY created"):
         report = json.loads(row[0])
         for paper in report["papers"]:
             archived[paper["key"]] = {**paper, "analysis": paper.get("analysis", {}), "digest_date": report["date"]}
     pending = [{**paper, "analysis": {}, "digest_date": ""} for paper in store.candidates(profile)]
-    items = decorate_library(store, profile, favorite_decoration(store, profile, list(archived.values()) + pending))
+    items = decorate_library(store, profile, favorite_decoration(store, profile, include_members(store, profile, list(archived.values()) + pending)))
     items.sort(key=lambda paper: (paper.get("digest_date", ""), paper.get("published", "")), reverse=True)
     metrics = metric_decoration(store, items, profile)
+    from summaries import decorate_library as summary_decoration
+    items = summary_decoration(store, items)
+    counts = catalog_decoration(store, items, {paper["key"] for paper in pending})
     topics = {topic["id"]: {"id": topic["id"], "label": topic["label"]} for topic in profile["topics"]}
     for paper in items:
         for topic in paper["topics"]:
@@ -810,7 +844,7 @@ def library_data(store, profile):
     return {"updated": now(), "workspace": str(store.root), "topics": list(topics.values()),
             "configured_topics": [{"id": item["id"], "label": item["label"]} for item in profile["topics"]],
             "schedule": profile.get("schedule", {}), "timezone": profile.get("timezone", "UTC"), "language": profile.get("language", "zh-CN"), "max_papers": profile["digest"]["max_papers"],
-            "learning": learned_model(store, profile), "metrics": metrics,
+            "learning": learned_model(store, profile), "metrics": metrics, "counts": counts,
             "interactive_url": stored_url(store.root), "papers": items}
 
 
@@ -834,18 +868,20 @@ def archive(workspace, profile, packet_path, analysis_path=None):
         raise ValueError("Profile changed since preparation; prepare again before archiving")
     if len(packet["papers"]) > profile["digest"]["max_papers"]:
         raise ValueError("Packet exceeds the configured digest limit")
-    analyses = validate_analysis(packet, load_json(analysis_path)) if analysis_path else {}
-    digest_id = fingerprint([packet, analyses])[:20]
     store = Store(workspace)
     try:
+        analyses = validate_analysis(packet, load_json(analysis_path), store) if analysis_path else {}
+        digest_id = fingerprint([packet, analyses])[:20]
         existing = store.db.execute("SELECT path FROM digests WHERE id=?", (digest_id,)).fetchone()
         if existing:
             render_library(store, profile)
             return Path(existing[0])
+        store.db.execute("BEGIN IMMEDIATE")
         if not packet.get("rereview"):
+            from library_tools import is_member
             for paper in packet["papers"]:
-                if store.db.execute("SELECT 1 FROM digest_items WHERE paper_key=?", (paper["key"],)).fetchone():
-                    raise ValueError("A selected paper was already archived; prepare a fresh packet")
+                if is_member(store, paper["key"]):
+                    raise ValueError("A selected paper is already in the library; prepare a fresh packet")
         from configuration import local_now
         date = local_now(profile).date().isoformat()
         directory = Path(workspace).resolve() / "reports" / f"{date}-{digest_id[:8]}"
@@ -857,20 +893,22 @@ def archive(workspace, profile, packet_path, analysis_path=None):
         from library_server import stored_url
         from bibliometrics import load_registry, journal_metric
         registry, _ = load_registry(store.root)
-        report["interactive_library"] = stored_url(store.root)
-        report["high_impact_threshold"] = profile.get("library", {}).get("high_impact_threshold", 10)
         for paper in report["papers"]:
             paper["journal_metric"] = journal_metric(paper, registry)
+        report["interactive_library"] = stored_url(store.root)
+        report["high_impact_threshold"] = profile.get("library", {}).get("high_impact_threshold", 10)
         report_path = directory / "digest.md"
         report_path.write_text(markdown_report(report), encoding="utf-8")
         write_json(directory / "digest.json", report)
         body = html.escape(report_path.read_text(encoding="utf-8"))
+        for notice in ("未获取全文阅读权限", "Full text was not obtained"):
+            body = body.replace("&lt;small&gt;" + notice + "&lt;/small&gt;", "<small>" + notice + "</small>")
         language = "en" if profile.get("language") == "en" else "zh-CN"
         toolbar = '<p><a href="../../library/index.html">Library</a>'
         if report["interactive_library"]:
-            toolbar += ' · <a href="' + html.escape(report["interactive_library"] + "?digest=" + digest_id, quote=True) + '">Favorite papers</a>'
-        toolbar += "</p>"
-        (directory / "digest.html").write_text('<!doctype html><html lang="' + language + '"><meta charset="utf-8"><title>Literature Digest</title><style>body{max-width:960px;margin:40px auto;padding:0 24px;color:#213547;font:17px/1.8 system-ui}pre{white-space:pre-wrap;font:inherit}</style>' + toolbar + '<pre>' + body + '</pre></html>', encoding="utf-8")
+            toolbar += ' · <a href="' + html.escape(report["interactive_library"] + '?digest=' + digest_id, quote=True) + '">Open digest papers</a>'
+        toolbar += '</p>'
+        (directory / "digest.html").write_text('<!doctype html><html lang="' + language + '"><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Literature Digest</title><style>body{max-width:960px;margin:40px auto;padding:0 24px;color:#213547;font:17px/1.8 system-ui}pre{white-space:pre-wrap;font:inherit}</style>' + toolbar + '<pre>' + body + '</pre></html>', encoding="utf-8")
         channel = profile["delivery"]["channel"]
         status = "archived" if channel == "local" or (not report["papers"] and not profile["delivery"].get("notify_empty")) else "pending"
         with store.db:
@@ -879,6 +917,8 @@ def archive(workspace, profile, packet_path, analysis_path=None):
                 if not store.get(paper["key"]):
                     raise ValueError("Packet references a paper absent from this workspace")
                 store.db.execute("INSERT INTO digest_items VALUES (?,?)", (digest_id, paper["key"]))
+                from library_tools import register
+                register(store, paper["key"], "digest")
             store.db.execute("INSERT INTO deliveries VALUES (?,?,?,?,?,?)", (digest_id, channel, status, "", "", now()))
         render_library(store, profile)
         return report_path
@@ -937,7 +977,7 @@ def status_report(workspace):
 
 
 def execute(args, workspace, profile):
-    if args.command in {"collect", "prepare", "archive", "library", "favorite"} and profile.get("preferences_confirmed") is False:
+    if args.command in {"collect", "prepare", "archive", "library", "favorite", "catalog", "note", "summary"} and profile.get("preferences_confirmed") is False:
         raise ValueError("Complete onboarding with workspace.py configure --confirm before running")
     if args.command == "collect":
         from library_server import ensure_running
@@ -962,6 +1002,12 @@ def execute(args, workspace, profile):
     elif args.command == "favorite":
         from favorites import execute as favorite_execute
         print(json.dumps(favorite_execute(args, workspace, profile), ensure_ascii=False, indent=2))
+    elif args.command == "summary":
+        from summaries import execute as summary_execute
+        print(json.dumps(summary_execute(args, workspace, profile), ensure_ascii=False, indent=2))
+    elif args.command in {"catalog", "note"}:
+        from library_tools import execute as library_execute
+        print(json.dumps(library_execute(args, workspace, profile), ensure_ascii=False, indent=2))
     elif args.command == "library":
         from library_server import ensure_running
         info = ensure_running(workspace, profile)
@@ -1002,6 +1048,10 @@ def main():
     register_parser(commands)
     from favorites import register_parser as register_favorites
     register_favorites(commands)
+    from summaries import register_parser as register_summaries
+    register_summaries(commands)
+    from library_tools import register_parser as register_library_tools
+    register_library_tools(commands)
     args = parser.parse_args()
     workspace = Path(args.workspace).resolve()
     profile = profile_for(workspace)
